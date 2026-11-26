@@ -17,7 +17,7 @@ pub enum TimerMode {
 
 #[derive(Gui)]
 pub struct Settings {
-    /// NOTE: Use "-livesplit" as a launch options to use game time.
+    /// NOTE: Use "-livesplit" as a launch option to use game time.
     _message: Title,
 
     /// LiveSplit Timer Mode

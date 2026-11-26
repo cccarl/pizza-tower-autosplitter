@@ -3,9 +3,9 @@
 use asr::string::ArrayCString;
 use asr::time::Duration;
 use asr::timer::TimerState;
-use asr::{future::next_tick, settings::Gui, watcher::Pair, Process};
+use asr::{Process, future::next_tick, settings::Gui, watcher::Pair};
 use asr::{print_message, timer};
-use memory::{refresh_mem_values, ROOM_NAME_SIZE_CAP};
+use memory::{ROOM_NAME_SIZE_CAP, refresh_mem_values};
 use room_names::Level;
 use settings::TimerMode;
 
@@ -79,15 +79,11 @@ async fn main() {
                 asr::set_tick_rate(TICK_RATE_RETRY_ATTACH);
 
                 // init
-                if let Ok(address) = memory::room_id_sigscan_start(&process, &mem_addresses) {
-                    mem_addresses.room_id = Some(address);
-                } else {
-                    mem_addresses.room_id = None;
-                }
+                mem_addresses.room_id = memory::room_id_sigscan_start(&process, &mem_addresses).ok();
 
-                if mem_addresses.room_id.is_some() {
-                    if let Ok(room_id_result) = process.read(mem_addresses.main_address.unwrap_or(asr::Address::default()).value() + mem_addresses.room_id.unwrap().value()) {
-                        mem_values.room_id.current = room_id_result
+                if let Some(room_id_address) = mem_addresses.room_id && let Some(main_address) = mem_addresses.main_address {
+                    if let Ok(room_id) = process.read(main_address.value() + room_id_address.value()) {
+                        mem_values.room_id.current = room_id
                     } else {
                         mem_values.room_id.current = 0;
                         print_message("Could not read room ID before stall that waits for the game opening. Using 0");
@@ -97,13 +93,14 @@ async fn main() {
                     }
                     while mem_values.room_id.current == 0 {
                         if mem_values.room_id.current == 0 {
-                            if let Ok(value) = process.read::<i32>(mem_addresses.main_address.unwrap_or(asr::Address::default()).value() + mem_addresses.room_id.unwrap().value()) {
+                            if let Ok(value) = process.read::<i32>(main_address.value() + room_id_address.value()) {
                                 mem_values.room_id.current = value;
                             } else {
                                 asr::set_tick_rate(TICK_RATE_MAIN_LOOP);
                                 break;
                             }
                         }
+                        next_tick().await;
                     }
                 }
                 mem_addresses.buffer_helper = memory::buffer_helper_sigscan_init(&process).ok();
