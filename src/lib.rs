@@ -103,12 +103,19 @@ async fn main() {
                         next_tick().await;
                     }
                 }
+
+                next_tick().await;
+
                 mem_addresses.buffer_helper = memory::buffer_helper_sigscan_init(&process).ok();
+
+                next_tick().await;
 
                 // not needed if helper was found
                 if mem_addresses.buffer_helper.is_none() {
                     mem_addresses.room_names = memory::room_name_array_sigscan_start(&process).ok();
                 }
+
+                next_tick().await;
 
                 // ready for main loop
                 if mem_addresses.room_names.is_some() || mem_addresses.buffer_helper.is_some() {
