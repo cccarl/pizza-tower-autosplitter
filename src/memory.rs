@@ -1,5 +1,5 @@
 use crate::{MemoryAddresses, MemoryValues};
-use asr::{itoa, ryu, signature::Signature, string::ArrayCString, watcher::Pair, Address, Process};
+use asr::{Address, Process, itoa, ryu, signature::Signature, string::ArrayCString, watcher::Pair};
 use itoa::Integer;
 
 // the array with all the room names
@@ -12,6 +12,27 @@ const BUFFER_MAGIC_NUMBER: Signature<16> =
     Signature::new("C2 5A 17 65 BE 4D DF D6 F2 1C D1 3B A7 A6 1F C3");
 
 pub const ROOM_NAME_SIZE_CAP: usize = 0x40;
+
+fn decode_f64_le(bytes: &[u8]) -> Option<f64> {
+    let array: [u8; 8] = bytes.try_into().ok()?;
+    Some(f64::from_le_bytes(array))
+}
+
+fn to_array_cstring<const N: usize>(bytes: &[u8]) -> ArrayCString<N> {
+    let mut raw = [0u8; N];
+
+    // stop at the first existing NUL.
+    let end = bytes
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(bytes.len());
+
+    // leave one byte available for the NUL terminator.
+    let len = end.min(N.saturating_sub(1));
+    raw[..len].copy_from_slice(&bytes[..len]);
+
+    bytemuck::pod_read_unaligned::<ArrayCString<N>>(&raw)
+}
 
 /**
  * update an f64 pair and display it in the variable view of livesplit
@@ -120,7 +141,9 @@ pub fn buffer_helper_sigscan_init(process: &asr::Process) -> Result<asr::Address
         asr::print_message("Buffer sigscan complete");
         Ok(add)
     } else {
-        asr::print_message("Could not complete the buffer helper sigscan. Is the \"-livesplit\" launch option set?");
+        asr::print_message(
+            "Could not complete the buffer helper sigscan. Is the \"-livesplit\" launch option set?",
+        );
         asr::print_message("Continuing with the basic real time and split features.");
         Err(())
     }
@@ -207,41 +230,57 @@ pub fn refresh_mem_values<'a>(
             }
         }
 
-        let file_minutes_add = buffer_helper_add + 0x80;
-        let file_seconds_add = buffer_helper_add + 0x88;
-        let level_minutes_add = buffer_helper_add + 0x90;
-        let level_seconds_add = buffer_helper_add + 0x98;
-        let room_add = buffer_helper_add + 0xA0;
-        let end_level_fade_add = buffer_helper_add + 0xE0;
-        let boss_hp_add = buffer_helper_add + 0xE1;
+        // read all buffer data at once
+        if let Ok(all_buffer_data) =
+            process.read::<[u8; 0x62]>(Address::new(buffer_helper_add + 0x80))
+        {
+            if let Some(file_minutes) = decode_f64_le(&all_buffer_data[..0x8]) {
+                update_pair_f64(
+                    "File Minutes",
+                    file_minutes,
+                    &mut memory_values.file_minutes,
+                );
+            }
 
-        if let Ok(value) = process.read::<f64>(Address::new(file_seconds_add)) {
-            update_pair_f64("File Seconds", value, &mut memory_values.file_seconds);
-        };
+            if let Some(file_seconds) = decode_f64_le(&all_buffer_data[0x8..0x10]) {
+                update_pair_f64(
+                    "File Seconds",
+                    file_seconds,
+                    &mut memory_values.file_seconds,
+                );
+            }
 
-        if let Ok(value) = process.read::<f64>(Address::new(file_minutes_add)) {
-            update_pair_f64("File Minutes", value, &mut memory_values.file_minutes);
-        };
+            if let Some(level_minutes) = decode_f64_le(&all_buffer_data[0x10..0x18]) {
+                update_pair_f64(
+                    "Level Minutes",
+                    level_minutes,
+                    &mut memory_values.level_minutes,
+                );
+            }
 
-        if let Ok(value) = process.read::<f64>(Address::new(level_seconds_add)) {
-            update_pair_f64("Level Seconds", value, &mut memory_values.level_seconds);
-        };
+            if let Some(level_seconds) = decode_f64_le(&all_buffer_data[0x18..0x20]) {
+                update_pair_f64(
+                    "Level Seconds",
+                    level_seconds,
+                    &mut memory_values.level_seconds,
+                );
+            }
 
-        if let Ok(value) = process.read::<f64>(Address::new(level_minutes_add)) {
-            update_pair_f64("Level Minutes", value, &mut memory_values.level_minutes);
-        };
+            let room_name = to_array_cstring(&all_buffer_data[0x20..0x60]);
+            update_pair_cstring(
+                "Room Name (Buffer)",
+                room_name,
+                &mut memory_values.room_name,
+            );
 
-        if let Ok(value) = process.read::<ArrayCString<ROOM_NAME_SIZE_CAP>>(room_add) {
-            update_pair_cstring("Room Name (Buffer)", value, &mut memory_values.room_name);
+            update_pair_int(
+                "End Fade Exists",
+                all_buffer_data[0x60],
+                &mut memory_values.end_of_level,
+            );
+
+            update_pair_int("Boss HP", all_buffer_data[0x61], &mut memory_values.boss_hp);
         }
-
-        if let Ok(value) = process.read::<u8>(Address::new(end_level_fade_add)) {
-            update_pair_int("End Fade Exists", value, &mut memory_values.end_of_level);
-        };
-
-        if let Ok(value) = process.read::<u8>(Address::new(boss_hp_add)) {
-            update_pair_int("Boss HP", value, &mut memory_values.boss_hp);
-        };
     } else {
         // with the current room id value as an offset, find its name in the array
         let curr_room_name_add = process.read::<u64>(Address::new(
